@@ -92,3 +92,49 @@ flowchart LR
 - **Contract Notification:** `BARCAN-TAG-02` notified to lock the OpenAPI/JSON schema for `/health` and `/api/measurements`.
 - **Data Catalog Notification:** `BARCAN-TAG-08` notified of the `measurements` table in `/tmp/metrics.db`.
 - **Security/PII Note:** `BARCAN-TAG-07` not triggered for this slice (no PII or authentication in the brief).
+
+---
+
+## Runtime Contract Addendum (ADR — 27fa7e13)
+
+- **Role:** `BARCAN-TAG-01` (Solution Architect)
+- **Lineage Envelope:**
+  - `rootWishlistId`: `27fa7e13-385a-4506-a373-703c6c3bf069`
+  - `tocConstraintRef`: `BOOTSTRAP-ENVIRONMENT-BOUNDARY`
+  - `briefSha256`: `cc971a03792e3cc1cd84c7ad2c3d9c67999a550359c7469c4dfd3e617ac7b902`
+- **Status:** Accepted (ratifies and extends the `e1c8c1f8` Runtime Contract for slice `27fa7e13`)
+
+### 1. Explicit Execution Boundary & Placement Rules
+
+- **Project Root:** `.` (repository root containing `.env.example`, `.github/workflows/ci.yml`, `README.md`, `docs/PROJECT_BRIEF.md`, `docs/architecture/bootstrap.md`).
+- **Backend Boundary (`app/`):**
+  - `app/main.py` — Thin FastAPI route layer (`GET /health`, `GET /`, `POST /api/measurements`, `GET /api/measurements`, `DELETE /api/measurements/{id}`) and lifespan/startup DB initialization.
+  - `app/domain.py` — Rich domain model (`Measurement` entity with stable UUID/integer identity, non-empty `title`, finite numeric `metric_value`, `unit`, optional `note`) and aggregate calculation (`count`, `avg_value`). No anemic DTO-only domain layer.
+  - `app/repository.py` — Exclusive SQLite persistence boundary targeting `/tmp/metrics.db` (overridable via `METRICS_DB_PATH` for isolated tests); no SQL statements outside `app/repository.py`.
+- **Frontend Boundary (`app/templates/index.html`):**
+  - Single server-rendered Russian HTML page served at `GET /`, using browser `fetch` against `/api/measurements`. No separate frontend package, bundler, or Node.js runtime.
+- **Test & Packaging Boundary:**
+  - `tests/test_app.py` — Automated `pytest` suite (with injectable/isolated `METRICS_DB_PATH` and explicit numeric/tolerance assertions for floating-point `avg_value`).
+  - `requirements.txt`, `Dockerfile`, `docker-compose.yml` — Located at repository root, exposing `8000:8000` for `RuntimeLauncher`.
+
+### 2. Canonical Local Runtime Commands
+
+- **Install:** `python3 -m pip install -r requirements.txt`
+- **Run (Local):** `uvicorn app.main:app --host 0.0.0.0 --port 8000`
+- **Run (Container):** `docker compose up --build`
+- **Test:** `pytest -q`
+- **Health Smoke:** `curl -fsS http://localhost:8000/health` (HTTP 200, `{"status": "ok"}`)
+
+### 3. Bounded Context Map & Epistemic Guardrails
+
+- **Bounded Context:** `MeasurementBoard` (single bounded context; zero cross-service DB access, zero speculative abstractions).
+- **`[ACP-011]` / `[ACP-012]`:** Pydantic request/response schemas and `tests/test_app.py` enforce HTTP 200/201/404/422 contracts between `GET /` and `/api/measurements`.
+- **`[D003]` Rigid API Referent:** Public endpoints (`/health`, `/`, `/api/measurements`, `/api/measurements/{id}`) and payload keys (`status`, `id`, `title`, `metric_value`, `unit`, `note`, `created_at`, `items`, `count`, `avg_value`) are locked.
+- **`[D011]` Teleosemantic Feedback:** Downstream agents can locate every directory and command from this contract without operator clarification.
+- **`[D013]` Supervenience Watch:** UI board items and aggregates (`count`, `avg_value`) supervene directly on persisted rows in `/tmp/metrics.db`.
+
+### 4. Handoff & Verification
+
+- **Next Implementation Owner:** `BARCAN-TAG-09` (implement `app/`, `tests/test_app.py`, `requirements.txt`, `Dockerfile`, `docker-compose.yml`).
+- **Cross-Role Notifications:** `BARCAN-TAG-02` (API contract lock for `/health` and `/api/measurements`), `BARCAN-TAG-08` (Data Catalog registration for `measurements` in `/tmp/metrics.db`). `BARCAN-TAG-07` not required (no PII/auth).
+- **Verification Command (Docs Slice):** `git diff --check docs/PROJECT_BRIEF.md` — verifies clean formatting and that only the slice `27fa7e13` ADR addendum was appended within declared scope.
