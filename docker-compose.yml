@@ -1,0 +1,30 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      DB_PATH: "/data/measurements.db"
+    volumes:
+      - measurements_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -m
+        - app.storage
+        - --healthcheck
+        - --url
+        - http://127.0.0.1:8000/health
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  measurements_data:
