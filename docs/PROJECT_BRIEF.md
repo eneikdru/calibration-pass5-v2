@@ -92,3 +92,75 @@ flowchart LR
 - **Contract Notification:** `BARCAN-TAG-02` notified to lock the OpenAPI/JSON schema for `/health` and `/api/measurements`.
 - **Data Catalog Notification:** `BARCAN-TAG-08` notified of the `measurements` table in `/tmp/metrics.db`.
 - **Security/PII Note:** `BARCAN-TAG-07` not triggered for this slice (no PII or authentication in the brief).
+
+---
+
+## Runtime Contract & Execution Boundary Confirmation (ADR — 27fa7e13)
+
+- **Role:** `BARCAN-TAG-01` (Solution Architect)
+- **Lineage Envelope:**
+  - `rootWishlistId`: `27fa7e13-385a-4506-a373-703c6c3bf069`
+  - `tocConstraintRef`: `BOOTSTRAP-ENVIRONMENT-BOUNDARY`
+  - `briefSha256`: `cc971a03792e3cc1cd84c7ad2c3d9c67999a550359c7469c4dfd3e617ac7b902`
+- **Status:** Accepted (reaffirms and extends ADR `e1c8c1f8` for EMS bootstrap execution)
+
+### 1. Repository Execution Boundary & Code Placement
+
+- **Project Root:** `.` (repository root)
+- **Existing Tracked Files:** `.env.example`, `.github/workflows/ci.yml`, `README.md`, `docs/PROJECT_BRIEF.md`, `docs/architecture/bootstrap.md`
+- **Where New Code Must Be Placed:**
+  - **Backend Domain & API (`app/`):**
+    - `app/__init__.py` — package initializer.
+    - `app/domain.py` — rich domain entity `Measurement` (with UUID identity, non-empty `title`, finite numeric `metric_value`, `unit`, optional `note`, and UTC `created_at`) plus `MeasurementBoardSummary` aggregate logic (`count`, `avg_value`). Domain invariants live here, not in route handlers.
+    - `app/repository.py` — SQLite persistence adapter targeting `/tmp/metrics.db` by default, overridable via `METRICS_DB_PATH` for isolated tests. Owns `measurements` table DDL and parameterized queries.
+    - `app/main.py` — FastAPI application wiring `GET /health`, `GET /`, `POST /api/measurements`, `GET /api/measurements`, and `DELETE /api/measurements/{id}`.
+  - **Frontend Boundary (`app/templates/`):**
+    - `app/templates/index.html` — self-contained Russian-language HTML page served at `GET /` that renders the measurement board and submits/deletes records via browser `fetch` against `/api/measurements`. No separate SPA repo or Node.js build step.
+  - **Test Boundary (`tests/`):**
+    - `tests/test_app.py` — `pytest` suite using FastAPI `TestClient` (`httpx`) with isolated temporary SQLite DB (`METRICS_DB_PATH`) and injectable clock/ID generator for deterministic assertions.
+  - **Runtime & Packaging (repository root):**
+    - `requirements.txt` — pinned Python 3.12 dependencies (`fastapi`, `uvicorn`, `jinja2`, `pytest`, `httpx`).
+    - `Dockerfile` — Python 3.12 container starting `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+    - `docker-compose.yml` — single service exposing `8000:8000` for `RuntimeLauncher` smoke execution.
+
+### 2. Local Runtime Contract
+
+| Operation | Exact Command | Expected Outcome |
+|---|---|---|
+| **Install** | `python3 -m pip install -r requirements.txt` | Installs Python 3.12 runtime and test dependencies |
+| **Run (Local)** | `uvicorn app.main:app --host 0.0.0.0 --port 8000` | Serves HTTP API and Russian HTML UI on port `8000` |
+| **Run (Container)** | `docker compose up --build` | Builds image and binds `8000:8000` for `RuntimeLauncher` |
+| **Test** | `pytest -q` | Executes `/health`, CRUD, `422`, `404`, and `GET /` tests |
+| **Health Smoke** | `curl -fsS http://localhost:8000/health` | Returns HTTP `200` with `{"status": "ok"}` |
+
+### 3. Bounded Context Map & C4 Component Boundary
+
+- **Single Bounded Context:** `MeasurementBoard` («Инженерная доска замеров»). No external DBMS, no message queue, no separate frontend build pipeline.
+- **Integration Points:**
+  - `Browser UI (GET /)` -> `FastAPI HTTP API (/api/measurements)` via JSON over HTTP `:8000`.
+  - `RuntimeLauncher` -> `FastAPI Health Endpoint (GET /health)` via HTTP `:8000`.
+  - `app/main.py` -> `app/domain.py` (in-process domain validation & aggregation) and `app/repository.py` -> `SQLite (/tmp/metrics.db)`.
+
+```mermaid
+flowchart TD
+    Launcher["RuntimeLauncher"] -->|"GET /health"| API["app/main.py (FastAPI)"]
+    User["Browser (app/templates/index.html)"] -->|"GET / & fetch /api/measurements"| API
+    API --> Domain["app/domain.py (Measurement & Aggregates)"]
+    API --> Repo["app/repository.py (SQLite Adapter)"]
+    Repo --> SQLite[("SQLite /tmp/metrics.db")]
+```
+
+### 4. Epistemic Guardrails & Verification Obligations
+
+- **`[ACP-011]` Schema & Contract Validation:** Pydantic request/response schemas enforce non-empty `title`, numeric `metric_value`, `unit`, and optional `note`, returning HTTP `422` on invalid payloads.
+- **`[ACP-012]` Consumer-Driven Contract Tests:** `tests/test_app.py` locks the exact JSON contract consumed by `app/templates/index.html` (`items`, `count`, `avg_value`, HTTP `201`/`200`/`404`/`422`).
+- **`[D003]` Rigid API Referent:** Endpoint paths (`/health`, `/`, `/api/measurements`, `/api/measurements/{id}`) and JSON field names remain invariant across slices.
+- **`[D011]` Teleosemantic Feedback:** Explicit paths and commands above eliminate ambiguity for downstream agents and prevent misplaced files or ungrounded infrastructure.
+- **`[D013]` Supervenience Watch:** Every measurement card, `count`, and `avg_value` shown in `GET /` strictly supervenes on rows persisted in the `measurements` table of `/tmp/metrics.db`.
+
+### 5. Handoff & Role Notifications
+
+- **Next Implementation Owner:** `BARCAN-TAG-09` (implements `app/`, `tests/test_app.py`, `requirements.txt`, `Dockerfile`, and `docker-compose.yml` against this contract).
+- **API Contract Owner (`BARCAN-TAG-02`):** Notified to formalize OpenAPI/JSON contract checks for `/health` and `/api/measurements`.
+- **Data Catalog Owner (`BARCAN-TAG-08`):** Notified of the `measurements` table schema in `/tmp/metrics.db`.
+- **Security/PII Owner (`BARCAN-TAG-07`):** Not triggered (no PII or authentication in scope).
