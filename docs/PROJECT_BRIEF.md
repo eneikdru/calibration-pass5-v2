@@ -92,3 +92,49 @@ flowchart LR
 - **Contract Notification:** `BARCAN-TAG-02` notified to lock the OpenAPI/JSON schema for `/health` and `/api/measurements`.
 - **Data Catalog Notification:** `BARCAN-TAG-08` notified of the `measurements` table in `/tmp/metrics.db`.
 - **Security/PII Note:** `BARCAN-TAG-07` not triggered for this slice (no PII or authentication in the brief).
+
+---
+
+## Runtime Contract & Execution Boundary Addendum (ADR — 27fa7e13)
+
+- **Role:** `BARCAN-TAG-01` (Solution Architect)
+- **Lineage Envelope:**
+  - `rootWishlistId`: `27fa7e13-385a-4506-a373-703c6c3bf069`
+  - `tocConstraintRef`: `BOOTSTRAP-ENVIRONMENT-BOUNDARY`
+  - `briefSha256`: `cc971a03792e3cc1cd84c7ad2c3d9c67999a550359c7469c4dfd3e617ac7b902`
+  - `rawOperatorBrief`: `EMS bootstrap: define the repository execution boundary and local runtime contract before feature implementation.`
+- **Status:** Accepted (reaffirms and extends ADR `e1c8c1f8` without duplicating service boundaries)
+
+### 1. Explicit Repository Execution Boundary
+
+- **Project Root:** `.` (repository root containing `README.md`, `.env.example`, `.github/workflows/ci.yml`, `docs/PROJECT_BRIEF.md`, `docs/architecture/bootstrap.md`).
+- **Backend Boundary (`app/`):**
+  - `app/main.py` — FastAPI app factory/entrypoint and HTTP routes (`GET /health`, `GET /`, `POST /api/measurements`, `GET /api/measurements`, `DELETE /api/measurements/{id}`).
+  - `app/domain.py` — Domain model (`Measurement`) holding validation invariants (non-empty `title`, finite numeric `metric_value`, `unit`, optional `note`) and aggregate logic (`count`, `avg_value`).
+  - `app/repository.py` — SQLite persistence adapter targeting `/tmp/metrics.db` by default and honoring `METRICS_DB_PATH` for isolated test runs.
+- **Frontend Boundary (`app/templates/index.html`):**
+  - Single server-rendered Russian HTML view returned by `GET /`, communicating strictly with `/api/measurements` via browser `fetch`. No Node.js/npm build step or separate SPA root.
+- **Test & Runtime Packaging Boundary:**
+  - `tests/test_app.py` — `pytest` contract and integration tests (using isolated SQLite path via `METRICS_DB_PATH`, deterministic timestamps/IDs where asserted, and explicit numeric/tolerance comparison for floating-point JSON values like `metric_value` and `avg_value`).
+  - `requirements.txt`, `Dockerfile`, `docker-compose.yml` at repository root exposing `8000:8000` for `RuntimeLauncher` smoke execution.
+
+### 2. Local Runtime Contract
+
+- **Install:** `python3 -m pip install -r requirements.txt`
+- **Run (Local):** `uvicorn app.main:app --host 0.0.0.0 --port 8000`
+- **Run (Container):** `docker compose up --build`
+- **Test:** `pytest -q`
+- **Smoke Check:** `curl -fsS http://localhost:8000/health` (HTTP 200, `{"status": "ok"}`)
+
+### 3. Epistemic Guardrails & Contract Obligations
+
+- **`[ACP-011]` Schema & Contract Validation:** Request/response payloads are validated by Pydantic/OpenAPI schemas; invalid `POST /api/measurements` requests fail deterministically with HTTP `422`.
+- **`[ACP-012]` Consumer-Driven Contract Tests:** `tests/test_app.py` verifies consumer expectations of `GET /` (`fetch` client) against `/health` and `/api/measurements` (`items`, `count`, `avg_value`, HTTP `404` on missing delete, HTTP `422` on invalid input).
+- **`[D003]` Rigid API Referent:** Public routes (`/health`, `/`, `/api/measurements`, `/api/measurements/{id}`) and JSON keys (`status`, `id`, `title`, `metric_value`, `unit`, `note`, `created_at`, `items`, `count`, `avg_value`) remain invariant across slices.
+- **`[D011]` Teleosemantic Feedback:** All paths, commands, and boundaries are explicitly specified so downstream agents execute without operator clarification.
+- **`[D013]` Supervenience Watch:** Every rendered measurement card and aggregate (`count`, `avg_value`) on `GET /` must trace directly to persisted SQLite rows in `measurements`.
+
+### 4. Handoff & Next Implementation Owner
+
+- **Next Implementation Owner:** `BARCAN-TAG-09` (implement `app/`, `tests/test_app.py`, `requirements.txt`, `Dockerfile`, and `docker-compose.yml` within the boundaries above).
+- **Downstream Role Notifications:** `BARCAN-TAG-02` (OpenAPI/JSON contract freeze), `BARCAN-TAG-08` (Data Catalog entry for `measurements` in `/tmp/metrics.db`). `BARCAN-TAG-07` is not triggered (no PII or authentication in scope).
